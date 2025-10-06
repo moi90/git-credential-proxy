@@ -1,6 +1,6 @@
 # git-credential-proxy
 
-**Forward your local Git HTTPS credentials to a remote machine over SSH — without storing any secrets remotely.**
+**Forward your local Git HTTPS credentials to a remote machine over SSH -- without storing any secrets remotely.**
 
 `git-credential-proxy` is a Python daemon that acts as a proxy for Git's [credential helper system](https://git-scm.com/docs/git-credential).
 It listens on a local socket and forwards credential requests (get, store, erase) to the appropriate `git credential` subcommands, allowing for secure and flexible credential management.
@@ -60,6 +60,10 @@ remote git -> .git-credential-cache/socket -> SSH tunnel -> `git-credential-prox
 ```
 
 This gives you agent-like behavior for Git HTTPS tokens, similar to ssh-agent forwarding — but for HTTPS instead of SSH keys.
+
+## Related work:
+
+- <https://github.com/sam-mfb/git-credential-forwarder>: Similar in spirit but requires to run an additional script on the remote machine.
 
 ## License
 
