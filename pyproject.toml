@@ -4,4 +4,6 @@ version = "0.1.0"
 description = "A UNIX socket server that proxies Git credential helper requests for secure and flexible credential management."
 readme = "README.md"
 requires-python = ">=3.13"
-dependencies = []
+dependencies = [
+    "werkzeug>=3.1.5",
+]
