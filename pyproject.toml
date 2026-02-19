@@ -4,6 +4,13 @@ version = "0.1.0"
 description = "A UNIX socket server that proxies Git credential helper requests for secure and flexible credential management."
 readme = "README.md"
 requires-python = ">=3.13"
-dependencies = [
-    "werkzeug>=3.1.5",
-]
+dependencies = ["werkzeug>=3.1.5"]
+
+# Make the package installable as a command-line tool
+[project.scripts]
+git-credential-proxy = "git_credential_proxy:main"
+
+# Build system
+[build-system]
+requires = ["uv_build"]
+build-backend = "uv_build"

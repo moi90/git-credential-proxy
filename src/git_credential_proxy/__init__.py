@@ -1,19 +1,19 @@
-#!/usr/bin/env python3
 import argparse
 import io
+import logging
 import os
-from pathlib import Path
 import shlex
 import socket
 import subprocess
-import sys
-from textwrap import indent
 import threading
-from typing import Literal
+from pathlib import Path
+from textwrap import indent
 
 import werkzeug.datastructures
 
 SOCKET_PATH = os.path.expanduser("~/.git-credential-cache/socket")
+
+logger = logging.getLogger()
 
 
 def parse_payload_lines(lines) -> werkzeug.datastructures.MultiDict:
@@ -96,7 +96,7 @@ def prepare_child_request(
     return child_request
 
 
-def handle_client(conn: socket.socket, debug: bool):
+def handle_client(conn: socket.socket):
     try:
         # Read action line ("action=get|store")
         with conn.makefile("r") as f:
@@ -113,15 +113,14 @@ def handle_client(conn: socket.socket, debug: bool):
         elif action == "erase":
             git_credential_action = "reject"
         else:
-            print(f"Unsupported action: {action}", file=sys.stderr)
+            logger.warning(f"Unsupported action: {action}")
             return
 
         # Call `git credential fill|approve` locally
         args = ["git", "credential", git_credential_action]
         cmd = shlex.join(args)
 
-        if debug:
-            print(f"Running command: `{cmd}`")
+        logger.info(f"Running command: `{cmd}`")
 
         proc = subprocess.Popen(
             args,
@@ -148,12 +147,12 @@ def handle_client(conn: socket.socket, debug: bool):
 
         cmd_prefix = " ".join(args)
 
-        if debug:
+        if logger.isEnabledFor(logger.DEBUG):
             # Show request that will be sent to the command
             debug_child_request_str = format_payload(
                 child_request, obfuscate_sensitive=True
             )
-            print(indent(debug_child_request_str, f"{cmd_prefix}< "))
+            logger.debug(indent(debug_child_request_str, f"{cmd_prefix}< "))
 
         # Bug: `git credential` asks for input from the user although proc.communicate closes stdin
         child_request_str = format_payload(child_request)
@@ -163,18 +162,15 @@ def handle_client(conn: socket.socket, debug: bool):
         child_response_lines = read_payload_lines(io.StringIO(stdout))
         child_response = parse_payload_lines(child_response_lines)
 
-        if debug:
+        if logger.isEnabledFor(logger.DEBUG):
             # Show result of the command
             debug_response_str = format_payload(
                 child_response, obfuscate_sensitive=True
             )
-            print(indent(debug_response_str, f"{cmd_prefix}> "))
+            logger.debug(indent(debug_response_str, f"{cmd_prefix}> "))
 
         if proc.returncode != 0:
-            print(
-                f"ERROR: Command failed with exit code {proc.returncode}",
-                file=sys.stderr,
-            )
+            logger.error(f"Command failed with exit code {proc.returncode}")
             return
 
         if action == "get":
@@ -183,8 +179,7 @@ def handle_client(conn: socket.socket, debug: bool):
                 not child_response.get("password", "")
                 and (not child_response.get("credential", ""))
             ):
-                if debug:
-                    print("No credentials found", child_response)
+                logger.info(f"No credentials found in response: {child_response}")
                 return
 
             # Send response back
@@ -204,13 +199,37 @@ def main():
         help="Path to the UNIX domain socket to listen on",
     )
     argparser.add_argument(
-        "--debug",
-        action="store_true",
-        help="Enable debug output",
+        "-v",
+        "--verbose",
+        action="count",
+        default=0,
+        help="Increase verbosity (use multiple times for more verbose output)",
+    )
+    # Logging
+    argparser.add_argument(
+        "--log-file",
+        type=Path,
+        help="Path to a log file to write debug output to (only used if --debug is enabled)",
     )
     args = argparser.parse_args()
 
     assert isinstance(args.socket_path, Path)
+
+    # Setup logging
+    log_level = logging.WARNING
+    if args.verbose >= 2:
+        log_level = logging.DEBUG
+    elif args.verbose == 1:
+        log_level = logging.INFO
+    log_handlers = [logging.StreamHandler()]
+    if args.log_file:
+        log_handlers.append(logging.FileHandler(args.log_file, mode="w"))
+    logging.basicConfig(level=log_level, handlers=log_handlers)
+
+    if logger.isEnabledFor(logging.INFO):
+        if args.log_file:
+            logger.info(f"Logging to file: {args.log_file}")
+        logger.info(f"Log level set to: {logging.getLevelName(log_level)}")
 
     # Ensure socket directory exists and remove existing socket file
     args.socket_path.parent.mkdir(parents=True, exist_ok=True)
@@ -222,12 +241,18 @@ def main():
         args.socket_path.chmod(0o600)
         server.listen()
 
-        print(f"Listening on {args.socket_path}")
-        while True:
-            conn, _ = server.accept()
-            threading.Thread(
-                target=handle_client, args=(conn, args.debug), daemon=True
-            ).start()
+        logger.info(f"Listening on {args.socket_path}")
+
+        try:
+            while True:
+                conn, _ = server.accept()
+                threading.Thread(
+                    target=handle_client, args=(conn,), daemon=True
+                ).start()
+        except KeyboardInterrupt:
+            # Graceful shutdown on Ctrl+C
+            logger.info("Shutting down...")
+            pass
 
 
 if __name__ == "__main__":
