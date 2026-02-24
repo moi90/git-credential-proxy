@@ -145,33 +145,35 @@ def handle_client(conn: socket.socket):
         # We need to strip information that the git-credential helper does not need.
         child_request = prepare_child_request(request)
 
-        cmd_prefix = " ".join(args)
-
-        if logger.isEnabledFor(logger.DEBUG):
+        if logger.isEnabledFor(logging.DEBUG):
             # Show request that will be sent to the command
             debug_child_request_str = format_payload(
                 child_request, obfuscate_sensitive=True
             )
-            logger.debug(indent(debug_child_request_str, f"{cmd_prefix}< "))
+            if not debug_child_request_str:
+                debug_child_request_str = "(empty request)"
+            logger.debug(indent(debug_child_request_str, f"{cmd}< "))
 
         # Bug: `git credential` asks for input from the user although proc.communicate closes stdin
         child_request_str = format_payload(child_request)
         stdout, _ = proc.communicate(child_request_str)
 
+        if proc.returncode != 0:
+            logger.error(f"Command failed with exit code {proc.returncode}")
+            return
+
         # Parse the result
         child_response_lines = read_payload_lines(io.StringIO(stdout))
         child_response = parse_payload_lines(child_response_lines)
 
-        if logger.isEnabledFor(logger.DEBUG):
+        if logger.isEnabledFor(logging.DEBUG):
             # Show result of the command
             debug_response_str = format_payload(
                 child_response, obfuscate_sensitive=True
             )
-            logger.debug(indent(debug_response_str, f"{cmd_prefix}> "))
-
-        if proc.returncode != 0:
-            logger.error(f"Command failed with exit code {proc.returncode}")
-            return
+            if not debug_response_str:
+                debug_response_str = "(empty response)"
+            logger.debug(indent(debug_response_str, f"{cmd}> "))
 
         if action == "get":
             # If no username and password, it means no credentials were found
@@ -185,6 +187,9 @@ def handle_client(conn: socket.socket):
             # Send response back
             response = format_payload(child_response)
             conn.sendall(response.encode())
+    except:
+        logger.exception("Error handling client request", exc_info=True)
+        raise
     finally:
         conn.sendall(b"\n")
         conn.close()
